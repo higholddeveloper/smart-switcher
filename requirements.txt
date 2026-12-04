@@ -1,0 +1,6 @@
+PySide6-Essentials>=6.7  # QtWidgets only: smaller download and executable
+pynput>=1.7.7
+pydantic>=2.7,<3
+python-xlib>=0.33; sys_platform == "linux"
+pytest>=8
+pyinstaller>=6.6
