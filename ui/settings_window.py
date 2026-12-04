@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMessageBox,
-    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from core.app_controller import AppController
@@ -86,6 +86,23 @@ class SettingsWindow(QDialog):
             _button("Добавить вручную…", lambda: self._ask_name(self.add_rule)),
             _button("Удалить", self.remove_selected_rules),
         ))
+        chats = QFormLayout()
+        self.new_windows = QComboBox()
+        self.new_windows.addItem("Всегда английский", True)
+        self.new_windows.addItem("Оставлять выбранную раскладку", False)
+        chats.addRow("Раскладка в новом окне:", self.new_windows)
+        self.title_memory = QLineEdit()
+        self.title_memory.setPlaceholderText("Telegram.exe")
+        chats.addRow("Помнить по чатам (через запятую):", self.title_memory)
+        self.title_default = QComboBox()
+        for value in Layout:
+            self.title_default.addItem(value.value, value)
+        chats.addRow("Раскладка в новом чате:", self.title_default)
+        hint = QLabel("Чат определяется по заголовку окна. Правило «Фиксированный» "
+                      "для той же программы имеет приоритет.")
+        hint.setWordWrap(True)
+        chats.addRow(hint)
+        layout.addLayout(chats)
         return page
 
     def _exclusions_tab(self) -> QWidget:
@@ -165,6 +182,9 @@ class SettingsWindow(QDialog):
         self.rules.setRowCount(0)
         for rule in config.rules:
             self.add_rule(rule.process, rule.mode, rule.layout)
+        self.title_memory.setText(", ".join(config.title_memory))
+        self.title_default.setCurrentIndex(self.title_default.findData(config.title_default_layout))
+        self.new_windows.setCurrentIndex(self.new_windows.findData(config.new_windows_english))
         self.exclusions.clear()
         self.exclusions.addItems(config.exclusions)
         self.fullscreen.setChecked(config.ignore_fullscreen)
@@ -194,6 +214,9 @@ class SettingsWindow(QDialog):
             rules.append(rule)
         return AppConfig(
             rules=rules,
+            title_memory=[x for x in self.title_memory.text().split(",") if x.strip()],
+            title_default_layout=self.title_default.currentData(),
+            new_windows_english=self.new_windows.currentData(),
             exclusions=[self.exclusions.item(i).text() for i in range(self.exclusions.count())],
             ignore_fullscreen=self.fullscreen.isChecked(),
             hotkeys={name: edit.combo() for name, edit in self.hotkeys.items()},

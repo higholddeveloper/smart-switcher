@@ -14,9 +14,10 @@ is collected while it is still focused, not at the moment of the switch.
 from __future__ import annotations
 
 from collections.abc import Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
+from core.chat_memory import ChatMemory, chat_id
 from core.config import AppConfig, Layout, RuleMode
 
 
@@ -32,11 +33,7 @@ class WindowInfo:
     process: str
     window_id: Hashable = None  # None: remember per process
     is_fullscreen: bool = False
-
-    @property
-    def key(self) -> tuple[str, Hashable]:
-        # The process is part of the key because the OS reuses window handles.
-        return (self.process.casefold(), self.window_id)
+    title: str = field(default="", repr=False)  # may hold a contact's name: never log it
 
 
 @dataclass(frozen=True)
@@ -51,10 +48,12 @@ class Decision:
 
 
 class LayoutManager:
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(self, config: AppConfig, chats: ChatMemory | None = None) -> None:
         self._config = config
+        self._chats = chats or ChatMemory()
         self._memory: dict[tuple[str, Hashable], Layout] = {}
         self._window: WindowInfo | None = None
+        self._key: tuple[str, Hashable] | None = None
         self._status: Status | None = None
 
     @property
@@ -74,6 +73,18 @@ class LayoutManager:
         self._config = config
         self._status = None
 
+    def by_title(self, window: WindowInfo) -> bool:
+        return bool(window.title) and self._config.remembers_by_title(window.process)
+
+    def key(self, window: WindowInfo) -> tuple[str, Hashable]:
+        """What a layout is remembered for: a window, or a chat inside a program."""
+        process = window.process.casefold()
+        if self.by_title(window):
+            # Without the window id: the chat stays itself after a restart.
+            return (process, chat_id(process, window.title))
+        # The process is part of the key because the OS reuses window handles.
+        return (process, window.window_id)
+
     def evaluate(self, window: WindowInfo) -> Status:
         if self._config.is_excluded(window.process):
             return Status.EXCLUDED
@@ -91,12 +102,9 @@ class LayoutManager:
         layout the user switches by hand is not overridden on the next poll.
         """
         status = self.evaluate(window)
-        unchanged = (
-            self._window is not None
-            and self._window.key == window.key
-            and self._status is status
-        )
-        self._window, self._status = window, status
+        key = self.key(window)
+        unchanged = self._key == key and self._status is status
+        self._window, self._key, self._status = window, key, status
         if unchanged:
             return Decision(status)
 
@@ -104,17 +112,27 @@ class LayoutManager:
         if status is Status.FIXED:
             target = self._config.find_rule(window.process).layout
         elif status is Status.REMEMBER:
-            target = self._memory.get(window.key)
+            target = self.remembered(window)
+            if target is None:
+                if self.by_title(window):
+                    target = self._config.title_default_layout
+                elif self._config.new_windows_english:
+                    target = Layout.EN
         return Decision(status, target)
 
     def update_layout(self, layout: Layout) -> None:
         """Record the current layout of the active window."""
         if self._window is not None and self._status is Status.REMEMBER:
-            self._memory[self._window.key] = layout
+            if self.by_title(self._window):
+                self._chats.set(self._key[1], layout)
+            else:
+                self._memory[self._key] = layout
 
     def remembered(self, window: WindowInfo) -> Layout | None:
-        return self._memory.get(window.key)
+        if self.by_title(window):
+            return self._chats.get(self.key(window)[1])
+        return self._memory.get(self.key(window))
 
     def forget(self, window: WindowInfo) -> None:
         """Drop the memory of a closed window."""
-        self._memory.pop(window.key, None)
+        self._memory.pop(self.key(window), None)

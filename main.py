@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 import shutil
 import sys
 from logging.handlers import RotatingFileHandler
@@ -11,6 +12,7 @@ from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from core.app_controller import AppController
+from core.chat_memory import ChatMemory
 from core.config import AppConfig, ConfigError, default_config_path
 from core.switcher_service import SwitcherService
 from platforms import create_backend
@@ -67,7 +69,13 @@ def main() -> int:
 
     config = _load_config(path)
     bridge = StateBridge()
-    service = SwitcherService(create_backend(), config, on_state=bridge.changed.emit)
+    backend = create_backend()
+    log.info("system %s, layouts %s", platform.platform(),
+             sorted(x.value for x in backend.installed_layouts()))
+    log.info("rules %s", [(r.process, r.mode.value, r.layout and r.layout.value)
+                          for r in config.rules])
+    service = SwitcherService(backend, config, on_state=bridge.changed.emit,
+                              chats=ChatMemory(path.parent / "chats.json"))
     controller = AppController(service, config, path)
     controller.refresh_autostart()
     tray = Tray(controller, bridge)

@@ -64,7 +64,8 @@ class LinuxX11Backend(OSBackend):
             name = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
         except OSError:
             return None
-        return WindowInfo(name, int(window), self.is_fullscreen(int(window)))
+        title = (_run("xdotool", "getwindowname", window) or "").strip()
+        return WindowInfo(name, int(window), self.is_fullscreen(int(window)), title)
 
     def is_fullscreen(self, window_id) -> bool:
         state = _run("xprop", "-id", str(window_id), "_NET_WM_STATE") or ""

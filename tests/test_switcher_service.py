@@ -80,6 +80,7 @@ class FakeBackend(OSBackend):
 def make(backend=None, **settings):
     settings.setdefault("rules", [AppRule(process="term.exe", mode=RuleMode.FIXED, layout=EN)])
     settings.setdefault("exclusions", ["game.exe"])
+    settings.setdefault("new_windows_english", False)
     backend = backend or FakeBackend()
     return SwitcherService(backend, AppConfig(**settings), sleep=lambda _: None), backend
 
@@ -186,10 +187,75 @@ def test_poll_remembers_and_restores():
     assert backend.layout is UA
 
 
+def leave_editor_with(service, backend, layout):
+    """Remember ``layout`` for the editor, then move to another window in EN."""
+    backend.layout = layout
+    service.poll()
+    backend.window = WindowInfo("browser.exe", 7)
+    backend.layout = EN
+    service.poll()
+
+
+def test_late_reset_after_restore_does_not_replace_memory():
+    service, backend = make()
+    leave_editor_with(service, backend, RU)
+    backend.window = EDITOR
+    service.poll()
+    backend.layout = EN  # the system puts the previous layout back
+    service.poll()
+    assert backend.layout is RU
+    assert service.manager.remembered(EDITOR) is RU
+
+
+def test_brief_focus_during_show_desktop_is_retried():
+    service, backend = make()
+    leave_editor_with(service, backend, RU)
+    backend.window = EDITOR  # focused for an instant
+    service.poll()
+    backend.window, backend.layout = None, EN  # the desktop
+    for _ in range(20):
+        service.poll()
+    backend.window = EDITOR
+    service.poll()
+    assert backend.layout is RU
+
+
+def test_window_that_refuses_the_switch_is_given_up():
+    service, backend = make()
+    leave_editor_with(service, backend, RU)
+    requests = []
+    backend.set_layout = lambda layout: requests.append(layout) or True
+    backend.window = EDITOR
+    for _ in range(20):
+        service.poll()
+    assert len(requests) == 6
+    assert service.manager.remembered(EDITOR) is EN  # what the window really has
+
+
+def test_manual_switch_after_settling_is_kept():
+    service, backend = make()
+    leave_editor_with(service, backend, RU)
+    backend.window = EDITOR
+    for _ in range(6):
+        service.poll()
+    backend.layout = UA
+    service.poll()
+    assert backend.layout is UA and service.manager.remembered(EDITOR) is UA
+
+
+def test_conversion_is_not_undone_by_a_pending_switch():
+    service, backend = make()
+    leave_editor_with(service, backend, RU)
+    backend.window, backend.selection = EDITOR, "руддщ"
+    service.run_action("convert_selection")
+    service.poll()
+    assert backend.layout is EN
+
+
 def test_state_is_published_only_on_change():
     states = []
     backend = FakeBackend()
-    service = SwitcherService(backend, AppConfig(), on_state=states.append)
+    service = SwitcherService(backend, AppConfig(new_windows_english=False), on_state=states.append)
     service.poll()
     service.poll()
     backend.window = None

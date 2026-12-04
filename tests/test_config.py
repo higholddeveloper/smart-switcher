@@ -20,7 +20,10 @@ def test_defaults_are_valid():
     config = AppConfig()
     assert config.cyrillic_layout is RU
     assert config.ignore_fullscreen
-    assert config.find_rule("telegram.exe").layout is RU
+    assert config.find_rule("windowsterminal.exe").layout is EN
+    assert config.find_rule("telegram.exe") is None
+    assert config.title_memory == ["Telegram.exe"] and config.title_default_layout is RU
+    assert config.new_windows_english
     assert config.exclusions
 
 

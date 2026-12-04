@@ -26,6 +26,8 @@ _SHELL_CLASSES = frozenset({
     "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
     # the "hidden icons" flyout of the tray (Windows 10 / 11)
     "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+    # Alt+Tab and task view
+    "MultitaskingViewFrame", "XamlExplorerHostIslandWindow", "ForegroundStaging",
 })
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -81,6 +83,7 @@ _declare(user32, "GetShellWindow", wintypes.HWND)
 _declare(user32, "EnumWindows", wintypes.BOOL, _WNDENUMPROC, wintypes.LPARAM)
 _declare(user32, "IsWindowVisible", wintypes.BOOL, wintypes.HWND)
 _declare(user32, "GetWindowTextLengthW", ctypes.c_int, wintypes.HWND)
+_declare(user32, "GetWindowTextW", ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
 _declare(user32, "GetWindowThreadProcessId", wintypes.DWORD,
          wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
 _declare(user32, "GetClassNameW", ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
@@ -133,6 +136,12 @@ def _is_cloaked(hwnd) -> bool:
     value = wintypes.DWORD()
     dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(value), ctypes.sizeof(value))
     return bool(value.value)
+
+
+def _title(hwnd) -> str:
+    buffer = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(hwnd) + 1)
+    user32.GetWindowTextW(hwnd, buffer, len(buffer))
+    return buffer.value
 
 
 def _class_name(hwnd) -> str:
@@ -194,7 +203,7 @@ class WindowsBackend(OSBackend):
         name = self._window_process(hwnd)
         if not name:
             return None
-        return WindowInfo(name, hwnd, self.is_fullscreen(hwnd))
+        return WindowInfo(name, hwnd, self.is_fullscreen(hwnd), _title(hwnd))
 
     @staticmethod
     def _window_process(hwnd) -> str | None:

@@ -136,7 +136,7 @@ def test_editing_and_saving(window, controller):
 def test_remove_rows_and_presets(window):
     window.rules.selectRow(0)
     window.remove_selected_rules()
-    assert window.rules.rowCount() == 2
+    assert window.rules.rowCount() == 1
     window.exclusions.clear()
     window.add_presets()
     assert window.exclusions.count() == 3
@@ -145,7 +145,7 @@ def test_remove_rows_and_presets(window):
 @pytest.mark.parametrize(
     "break_form",
     [
-        lambda w: w.add_rule("telegram.EXE"),  # duplicate of a preset rule
+        lambda w: w.add_rule("windowsterminal.EXE"),  # duplicate of a preset rule
         lambda w: w.add_rule("  "),
         lambda w: w.hotkeys["cycle_layout"].set_combo("<pause>"),
         lambda w: w.active[RU].setChecked(False),  # RU is still the main layout

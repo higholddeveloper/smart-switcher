@@ -60,7 +60,8 @@ def status_text(state: State, controller: AppController) -> str:
         rule = controller.config.find_rule(state.window.process)
         return f"Всегда {rule.layout.value}" if rule and rule.layout else "Фиксированный"
     if state.status is Status.REMEMBER:
-        return "Запоминать"
+        by_chat = state.window and controller.config.remembers_by_title(state.window.process)
+        return "Запоминать по чатам" if by_chat else "Запоминать"
     return "—"
 
 

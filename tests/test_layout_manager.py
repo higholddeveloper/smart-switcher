@@ -17,6 +17,7 @@ def config():
         rules=[AppRule(process="WindowsTerminal.exe", mode=RuleMode.FIXED, layout=EN)],
         exclusions=["game.exe"],
         ignore_fullscreen=True,
+        new_windows_english=False,
     )
 
 

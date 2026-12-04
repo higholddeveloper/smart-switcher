@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from core import converter
+from core.chat_memory import ChatMemory
 from core.config import AppConfig, Hotkeys, Layout
 from core.hotkeys import HotkeyMatcher
 from core.layout_manager import LayoutManager, Status, WindowInfo
@@ -25,6 +26,8 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL = 0.2
 COPY_TIMEOUT = 0.5
 RELEASE_TIMEOUT = 2.0
+SETTLE_POLLS = 6  # about a second of checking that a switch took effect
+CHAT_SETTLE_POLLS = 2  # a chat change inside a window: nothing to wait for
 ACTIONS = tuple(Hotkeys.model_fields)
 _SENTINEL = "⁣smart-switcher⁣"
 
@@ -46,10 +49,11 @@ class SwitcherService:
         config: AppConfig,
         on_state: Callable[[State], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        chats: ChatMemory | None = None,
     ) -> None:
         self.backend = backend
         self.config = config
-        self.manager = LayoutManager(config)
+        self.manager = LayoutManager(config, chats)
         self.state = State()
         self.paused = False
         self.hotkeys_suspended = False  # set while the UI records a hotkey
@@ -62,6 +66,8 @@ class SwitcherService:
         # (window key, converted text, its layout): repeating the hotkey on our
         # own output continues the EN -> RU -> UA cycle.
         self._last: tuple | None = None
+        # (window key, wanted layout, polls left) while a switch is being verified
+        self._settling: tuple | None = None
 
     # --- lifecycle (any thread) -------------------------------------------
 
@@ -124,12 +130,14 @@ class SwitcherService:
 
     def set_config(self, config: AppConfig) -> None:
         self.config = config
+        self._settling = None
         self.manager.set_config(config)
         self._matcher = self._new_matcher(config)
         self.poll()
 
     def toggle_pause(self) -> None:
         self.paused = not self.paused
+        self._settling = None
         if not self.paused:
             self.manager.set_config(self.config)  # re-apply to the current window
         self.poll()
@@ -147,22 +155,56 @@ class SwitcherService:
             self._publish(State(window, status, self.backend.get_layout(), True))
             return
 
+        previous = self.manager.window
         decision = self.manager.activate(window)
-        if decision.target and self.backend.get_layout() is not decision.target:
-            # The switch is asynchronous: reading the layout now would record the
-            # old one, so leave that to the next poll.
-            if not self.backend.set_layout(decision.target):
-                log.warning("layout %s is not available", decision.target.value)
-            layout = decision.target
+        key = self.manager.key(window)
+        if decision.target:
+            same_window = previous is not None and previous.window_id == window.window_id
+            # A short check keeps a manual switch right after opening a chat.
+            polls = CHAT_SETTLE_POLLS if same_window and self.manager.by_title(window) else SETTLE_POLLS
+            self._settling = (key, decision.target, polls)
+        elif self._settling and (self._settling[0] != key or decision.ignored):
+            self._settling = None
+
+        if self._settling:
+            layout = self._settle(window)
         else:
             layout = self.backend.get_layout()
             if layout:
                 self.manager.update_layout(layout)
         self._publish(State(window, decision.status, layout, False))
 
+    def _settle(self, window: WindowInfo) -> Layout:
+        """Check a requested switch and repeat it until the window has settled.
+
+        A window that is being restored may drop the request, or Windows may put
+        the previous layout back afterwards. Nothing is remembered meanwhile,
+        otherwise that foreign layout would replace the window's own one. Polls
+        count only while the window has focus: a brief focus during Win+D does
+        not use them up.
+        """
+        key, target, left = self._settling
+        actual = self.backend.get_layout()
+        if actual is not target:
+            log.info("switch to %s for %s (%s), now %s", target.value, window.process,
+                     window.window_id, actual.value if actual else None)
+            if not self.backend.set_layout(target):
+                log.warning("layout %s is not available", target.value)
+                left = 0
+        left -= 1
+        self._settling = (key, target, left) if left > 0 else None
+        if left == 0 and actual is not target:
+            log.warning("%s did not accept %s", window.process, target.value)
+        return target
+
     def _publish(self, state: State) -> None:
         if state != self.state:
             self.state = state
+            log.info("window %s (%s) status=%s layout=%s paused=%s",
+                     state.window.process if state.window else None,
+                     state.window.window_id if state.window else None,
+                     state.status.value if state.status else None,
+                     state.layout.value if state.layout else None, state.paused)
             if self._on_state:
                 self._on_state(state)
 
@@ -212,7 +254,7 @@ class SwitcherService:
     def _plan(self, text: str, window: WindowInfo, cycle: bool) -> converter.ConversionResult:
         config = self.config
         active = config.active_layouts
-        repeated = self._last is not None and self._last[:2] == (window.key, text)
+        repeated = self._last is not None and self._last[:2] == (self.manager.key(window), text)
         if repeated:
             source = self._last[2]
         else:
@@ -251,9 +293,10 @@ class SwitcherService:
                 self.backend.send_paste()
                 # Restoring too early would make the application paste the old text.
                 self._sleep(self.config.clipboard_delay_ms / 1000)
+            self._settling = None  # the conversion decides the layout now
             self.backend.set_layout(result.target)
             self.manager.update_layout(result.target)
-            self._last = (window.key, result.text, result.target)
+            self._last = (self.manager.key(window), result.text, result.target)
         finally:
             # Leave the clipboard alone if nothing wrote to it: rewriting it would
             # lose images or files that we cannot save as text.
