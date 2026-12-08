@@ -117,6 +117,9 @@ class AppConfig(_Model):
     # Programs whose layout is remembered per window title, that is per chat.
     title_memory: list[str] = Field(default_factory=lambda: ["Telegram.exe"])
     title_default_layout: Layout = Layout.RU  # for a chat seen for the first time
+    # Browsers: the window title is the open tab, a layout is remembered per page.
+    tab_memory: list[str] = Field(default_factory=lambda: ["chrome.exe", "firefox.exe"])
+    tab_default_layout: Layout = Layout.EN  # for a new tab or a new browser window
     # A window seen for the first time: switch to EN, or keep the current layout.
     new_windows_english: bool = True
     active_layouts: list[Layout] = Field(default_factory=lambda: [Layout.EN, Layout.RU, Layout.UA])
@@ -138,7 +141,7 @@ class AppConfig(_Model):
         unique = {rule.process.casefold(): rule for rule in rules}
         return list(unique.values())
 
-    @field_validator("exclusions", "title_memory")
+    @field_validator("exclusions", "title_memory", "tab_memory")
     @classmethod
     def _unique_exclusions(cls, names: list[str]) -> list[str]:
         unique: dict[str, str] = {}
@@ -180,6 +183,9 @@ class AppConfig(_Model):
 
     def remembers_by_title(self, process: str) -> bool:
         return any(same_process(name, process) for name in self.title_memory)
+
+    def remembers_by_tab(self, process: str) -> bool:
+        return any(same_process(name, process) for name in self.tab_memory)
 
     def add_exclusion(self, process: str) -> None:
         self.exclusions = [*self.exclusions, process]

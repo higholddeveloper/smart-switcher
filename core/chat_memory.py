@@ -1,7 +1,7 @@
-"""Layouts remembered per chat, recognised by the window title.
+"""Layouts remembered per chat or browser tab, recognised by the window title.
 
-Telegram Desktop titles its window after the open chat. Chat names are private,
-so only their hashes are kept and written to disk. This hides names from a casual
+Telegram Desktop titles its window after the open chat, a browser after the open
+tab. These names are private, so only their hashes are kept and written to disk. This hides names from a casual
 look at the file; it is not strong protection, a guessed name can be checked.
 """
 
@@ -18,7 +18,8 @@ from core.config import Layout
 
 log = logging.getLogger(__name__)
 
-LIMIT = 2000  # chats; the least recently changed are dropped first
+LIMIT = 2000  # chats; the least recently used are dropped first
+TAB_LIMIT = 5000  # pages pile up much faster than chats
 
 _BIDI = dict.fromkeys(map(ord, "‎‏‪‫‬‭‮⁦⁧⁨⁩"))
 
@@ -36,14 +37,39 @@ def chat_name(title: str) -> str:
 
 
 def chat_id(process: str, title: str) -> str:
-    text = f"{process.casefold()}\0{chat_name(title)}"
+    return _hash(process, chat_name(title))
+
+
+def _hash(process: str, name: str) -> str:
+    text = f"{process.casefold()}\0{name}"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
+_BROWSER = re.compile(r"(^|\s+[-–—]\s+)(Google Chrome|Mozilla Firefox)\b.*$")
+_NEW_TAB = frozenset({"", "New Tab", "Новая вкладка", "Нова вкладка"})
+
+
+def page_name(title: str) -> str:
+    """The tab title without the browser name and unread counters."""
+    name = _BROWSER.sub("", title.translate(_BIDI).strip())
+    name = re.sub(r"\(\d{1,3}\+?\)", "", name)  # "(3) YouTube", "Inbox (12) - Gmail"
+    name = re.sub(r"^\s*[•●*]\s*", "", name)  # unread marker
+    return " ".join(name.split())
+
+
+def is_new_tab(title: str) -> bool:
+    return page_name(title) in _NEW_TAB
+
+
+def tab_id(process: str, title: str) -> str:
+    return _hash(process, page_name(title))
+
+
 class ChatMemory:
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, limit: int = LIMIT) -> None:
         """``path`` None keeps the memory only until exit."""
         self.path = path
+        self.limit = limit
         self._chats: dict[str, Layout] = {}
         if path and path.exists():
             try:
@@ -56,11 +82,11 @@ class ChatMemory:
         return self._chats.get(key)
 
     def set(self, key: str, layout: Layout) -> None:
-        if self._chats.get(key) is layout:
+        previous = self._chats.pop(key, None)
+        self._chats[key] = layout  # the most recently used go last
+        if previous is layout:
             return  # called on every poll: write only changes
-        self._chats.pop(key, None)
-        self._chats[key] = layout
-        while len(self._chats) > LIMIT:
+        while len(self._chats) > self.limit:
             del self._chats[next(iter(self._chats))]
         self._save()
 

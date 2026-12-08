@@ -17,7 +17,7 @@ from collections.abc import Hashable
 from dataclasses import dataclass, field
 from enum import Enum
 
-from core.chat_memory import ChatMemory, chat_id
+from core.chat_memory import TAB_LIMIT, ChatMemory, chat_id, is_new_tab, tab_id
 from core.config import AppConfig, Layout, RuleMode
 
 
@@ -48,9 +48,15 @@ class Decision:
 
 
 class LayoutManager:
-    def __init__(self, config: AppConfig, chats: ChatMemory | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        chats: ChatMemory | None = None,
+        tabs: ChatMemory | None = None,
+    ) -> None:
         self._config = config
         self._chats = chats or ChatMemory()
+        self._tabs = tabs or ChatMemory(limit=TAB_LIMIT)
         self._memory: dict[tuple[str, Hashable], Layout] = {}
         self._window: WindowInfo | None = None
         self._key: tuple[str, Hashable] | None = None
@@ -73,15 +79,25 @@ class LayoutManager:
         self._config = config
         self._status = None
 
-    def by_title(self, window: WindowInfo) -> bool:
+    def by_chat(self, window: WindowInfo) -> bool:
         return bool(window.title) and self._config.remembers_by_title(window.process)
 
+    def by_tab(self, window: WindowInfo) -> bool:
+        return (bool(window.title) and not self.by_chat(window)
+                and self._config.remembers_by_tab(window.process))
+
+    def by_title(self, window: WindowInfo) -> bool:
+        """The layout belongs to what the window shows, not to the window."""
+        return self.by_chat(window) or self.by_tab(window)
+
     def key(self, window: WindowInfo) -> tuple[str, Hashable]:
-        """What a layout is remembered for: a window, or a chat inside a program."""
+        """What a layout is remembered for: a window, or a chat or tab inside it."""
         process = window.process.casefold()
-        if self.by_title(window):
-            # Without the window id: the chat stays itself after a restart.
+        # Without the window id: a chat or tab stays itself after a restart.
+        if self.by_chat(window):
             return (process, chat_id(process, window.title))
+        if self.by_tab(window):
+            return (process, tab_id(process, window.title))
         # The process is part of the key because the OS reuses window handles.
         return (process, window.window_id)
 
@@ -103,6 +119,7 @@ class LayoutManager:
         """
         status = self.evaluate(window)
         key = self.key(window)
+        previous = self._window
         unchanged = self._key == key and self._status is status
         self._window, self._key, self._status = window, key, status
         if unchanged:
@@ -112,27 +129,56 @@ class LayoutManager:
         if status is Status.FIXED:
             target = self._config.find_rule(window.process).layout
         elif status is Status.REMEMBER:
-            target = self.remembered(window)
-            if target is None:
-                if self.by_title(window):
-                    target = self._config.title_default_layout
-                elif self._config.new_windows_english:
-                    target = Layout.EN
+            if self.by_tab(window):
+                target = self._tab_target(window, previous)
+            else:
+                target = self.remembered(window)
+                if target is None:
+                    if self.by_chat(window):
+                        target = self._config.title_default_layout
+                    elif self._config.new_windows_english:
+                        target = Layout.EN
         return Decision(status, target)
+
+    def _tab_target(self, window: WindowInfo, previous: WindowInfo | None) -> Layout | None:
+        """The title changes on a tab switch, but also when a link is followed or
+        a new AI chat gets its name. So an unknown page inside the same window
+        keeps the current layout: switching would interrupt the typing.
+        """
+        if is_new_tab(window.title):
+            return self._config.tab_default_layout
+        known = self.remembered(window)
+        if known is not None:
+            return known
+        last = self._memory.get(self._window_key(window))
+        if last is None:  # a browser window seen for the first time
+            return self._config.tab_default_layout
+        same = (previous is not None and previous.window_id == window.window_id
+                and previous.process == window.process)
+        return None if same else last
+
+    @staticmethod
+    def _window_key(window: WindowInfo) -> tuple[str, Hashable]:
+        return (window.process.casefold(), window.window_id)
 
     def update_layout(self, layout: Layout) -> None:
         """Record the current layout of the active window."""
         if self._window is not None and self._status is Status.REMEMBER:
-            if self.by_title(self._window):
+            if self.by_chat(self._window):
                 self._chats.set(self._key[1], layout)
-            else:
-                self._memory[self._key] = layout
+                return
+            # For a browser: what an unknown page of this window falls back to.
+            self._memory[self._window_key(self._window)] = layout
+            if self.by_tab(self._window) and not is_new_tab(self._window.title):
+                self._tabs.set(self._key[1], layout)
 
     def remembered(self, window: WindowInfo) -> Layout | None:
-        if self.by_title(window):
+        if self.by_chat(window):
             return self._chats.get(self.key(window)[1])
+        if self.by_tab(window):
+            return self._tabs.get(self.key(window)[1])
         return self._memory.get(self.key(window))
 
     def forget(self, window: WindowInfo) -> None:
         """Drop the memory of a closed window."""
-        self._memory.pop(self.key(window), None)
+        self._memory.pop(self._window_key(window), None)

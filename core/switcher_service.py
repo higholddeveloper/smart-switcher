@@ -50,10 +50,11 @@ class SwitcherService:
         on_state: Callable[[State], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         chats: ChatMemory | None = None,
+        tabs: ChatMemory | None = None,
     ) -> None:
         self.backend = backend
         self.config = config
-        self.manager = LayoutManager(config, chats)
+        self.manager = LayoutManager(config, chats, tabs)
         self.state = State()
         self.paused = False
         self.hotkeys_suspended = False  # set while the UI records a hotkey
@@ -158,13 +159,16 @@ class SwitcherService:
         previous = self.manager.window
         decision = self.manager.activate(window)
         key = self.manager.key(window)
+        same_window = previous is not None and previous.window_id == window.window_id
         if decision.target:
-            same_window = previous is not None and previous.window_id == window.window_id
             # A short check keeps a manual switch right after opening a chat.
             polls = CHAT_SETTLE_POLLS if same_window and self.manager.by_title(window) else SETTLE_POLLS
             self._settling = (key, decision.target, polls)
         elif self._settling and (self._settling[0] != key or decision.ignored):
-            self._settling = None
+            # A browser page may rename itself while a switch is still being
+            # verified: the switch then carries over to the new title.
+            carry = same_window and not decision.ignored and self.manager.by_tab(window)
+            self._settling = (key, *self._settling[1:]) if carry else None
 
         if self._settling:
             layout = self._settle(window)

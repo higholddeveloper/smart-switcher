@@ -46,7 +46,7 @@ class SettingsWindow(QDialog):
         super().__init__(parent)
         self.controller = controller
         self.setWindowTitle("SmartSwitcher — настройки")
-        self.resize(560, 420)
+        self.resize(560, 480)
 
         tabs = QTabWidget()
         tabs.addTab(self._rules_tab(), "Правила приложений")
@@ -98,7 +98,14 @@ class SettingsWindow(QDialog):
         for value in Layout:
             self.title_default.addItem(value.value, value)
         chats.addRow("Раскладка в новом чате:", self.title_default)
-        hint = QLabel("Чат определяется по заголовку окна. Правило «Фиксированный» "
+        self.tab_memory = QLineEdit()
+        self.tab_memory.setPlaceholderText("chrome.exe, firefox.exe")
+        chats.addRow("Помнить по вкладкам (браузеры):", self.tab_memory)
+        self.tab_default = QComboBox()
+        for value in Layout:
+            self.tab_default.addItem(value.value, value)
+        chats.addRow("Раскладка в новой вкладке:", self.tab_default)
+        hint = QLabel("Чат и вкладка определяются по заголовку окна. Правило «Фиксированный» "
                       "для той же программы имеет приоритет.")
         hint.setWordWrap(True)
         chats.addRow(hint)
@@ -184,6 +191,8 @@ class SettingsWindow(QDialog):
             self.add_rule(rule.process, rule.mode, rule.layout)
         self.title_memory.setText(", ".join(config.title_memory))
         self.title_default.setCurrentIndex(self.title_default.findData(config.title_default_layout))
+        self.tab_memory.setText(", ".join(config.tab_memory))
+        self.tab_default.setCurrentIndex(self.tab_default.findData(config.tab_default_layout))
         self.new_windows.setCurrentIndex(self.new_windows.findData(config.new_windows_english))
         self.exclusions.clear()
         self.exclusions.addItems(config.exclusions)
@@ -216,6 +225,8 @@ class SettingsWindow(QDialog):
             rules=rules,
             title_memory=[x for x in self.title_memory.text().split(",") if x.strip()],
             title_default_layout=self.title_default.currentData(),
+            tab_memory=[x for x in self.tab_memory.text().split(",") if x.strip()],
+            tab_default_layout=self.tab_default.currentData(),
             new_windows_english=self.new_windows.currentData(),
             exclusions=[self.exclusions.item(i).text() for i in range(self.exclusions.count())],
             ignore_fullscreen=self.fullscreen.isChecked(),
